@@ -1,0 +1,12 @@
+ACTION!="add|change", GOTO="geeko_end"
+SUBSYSTEM!="block", GOTO="geeko_end"
+ENV{DEVTYPE}!="disk", GOTO="geeko_end"
+KERNEL=="loop*|dm-*|md*|zram*", GOTO="geeko_end"
+TEST!="%S%p/queue/scheduler", GOTO="geeko_end"
+ATTR{queue/zoned}!="none", GOTO="geeko_end"
+
+KERNEL=="nvme*|vd*|xvd*", ATTR{queue/scheduler}="none", GOTO="geeko_end"
+ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline", GOTO="geeko_end"
+ATTR{queue/scheduler}="bfq"
+
+LABEL="geeko_end"
