@@ -1,0 +1,64 @@
+[
+  {
+    "name": "tick",
+    "matches": [
+      [{ "PcommPrefix": "java" }, { "CommPrefix": "Server thread" }]
+    ],
+    "kind": {
+      "Open": {
+        "preempt": true,
+        "preempt_first": true,
+        "exclusive": true,
+        "slice_us": 50000,
+        "weight": 1000
+      }
+    }
+  },
+  {
+    "name": "pause",
+    "matches": [
+      [{ "PcommPrefix": "java" }, { "CommPrefix": "GC Thread" }],
+      [{ "PcommPrefix": "java" }, { "CommPrefix": "VM Thread" }]
+    ],
+    "kind": {
+      "Open": {
+        "preempt": true,
+        "slice_us": 5000,
+        "weight": 500
+      }
+    }
+  },
+  {
+    "name": "net",
+    "matches": [
+      [{ "PcommPrefix": "java" }, { "CommPrefix": "Netty " }]
+    ],
+    "kind": {
+      "Open": {
+        "preempt": true,
+        "slice_us": 5000,
+        "weight": 500
+      }
+    }
+  },
+  {
+    "name": "jvm",
+    "matches": [
+      [{ "PcommPrefix": "java" }]
+    ],
+    "kind": {
+      "Open": {
+        "weight": 200
+      }
+    }
+  },
+  {
+    "name": "normal",
+    "matches": [[]],
+    "kind": {
+      "Open": {
+        "weight": 100
+      }
+    }
+  }
+]

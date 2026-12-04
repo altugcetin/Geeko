@@ -122,6 +122,7 @@ scx() {
 	[[ -e /sys/kernel/sched_ext/state ]] || die "this kernel has no sched_ext"
 	pkgs scx
 	[[ -x /usr/bin/$SCHED ]] || die "no such scheduler: $SCHED"
+	put etc/geeko/layered.json
 	printf 'SCX_SCHEDULER=%s\nSCX_FLAGS="%s"\n' "$SCHED" "$SCHED_FLAGS" > /etc/default/scx
 	label /etc/default/scx
 	systemctl add-wants multi-user.target scx.service
