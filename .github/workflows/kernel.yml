@@ -1,0 +1,71 @@
+name: kernel
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - kernel/**
+      - .github/workflows/kernel.yml
+  schedule:
+    - cron: "40 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kernel
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: registry.opensuse.org/opensuse/tumbleweed:latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: check
+        id: check
+        run: |
+          v=$(curl -fsSL https://download.opensuse.org/source/tumbleweed/repo/oss/src/ | grep -oE 'kernel-source-[0-9][^"<>]*\.src\.rpm' | sed -E 's/^kernel-source-//; s/\.src\.rpm$//' | sort -uV | tail -1)
+          test -n "$v"
+          echo "tumbleweed kernel $v"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && gh release list -L 50 --json tagName -q '.[].tagName' | grep -q "^kernel-$v\."; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: space
+        if: steps.check.outputs.skip != '1'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift
+          sudo docker system prune -af > /dev/null
+          d=/mnt/kernel
+          if [ ! -d /mnt ] || [ "$(df --output=avail / | tail -1)" -gt "$(df --output=avail /mnt | tail -1)" ]; then
+            d=/srv/kernel
+          fi
+          sudo mkdir -p "$d"
+          echo "KDIR=$d" >> "$GITHUB_ENV"
+          df -h / "$d"
+
+      - name: prep
+        if: steps.check.outputs.skip != '1'
+        run: |
+          docker run -d --name tw -e BUILD=${{ github.run_number }} -v "$PWD:/src:ro" -v "$KDIR:/usr/src/packages" "$IMAGE" sleep infinity
+          docker exec tw /src/kernel/build.sh prep
+
+      - name: build
+        if: steps.check.outputs.skip != '1'
+        run: docker exec tw /src/kernel/build.sh build
+
+      - name: release
+        if: steps.check.outputs.skip != '1' && github.ref == 'refs/heads/main'
+        run: |
+          cd "$KDIR/out"
+          rpm=$(ls kernel-geeko-*.rpm)
+          tag=${rpm#kernel-geeko-}
+          tag=kernel-${tag%.x86_64.rpm}
+          gh release create "$tag" kernel-geeko-*.rpm SHA256SUMS -R "$GITHUB_REPOSITORY" --title "$tag" --notes "openSUSE Tumbleweed kernel, geeko flavor"
+          gh release list -R "$GITHUB_REPOSITORY" -L 100 --json tagName -q '.[].tagName' | grep '^kernel-' | tail -n +4 | xargs -r -n 1 gh release delete -R "$GITHUB_REPOSITORY" -y --cleanup-tag
