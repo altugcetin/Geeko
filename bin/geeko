@@ -4,6 +4,7 @@ set -euo pipefail
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 CWND=32
+KERNEL_REPO=altugcetin/Geeko
 if [[ -f /etc/geeko/geeko.conf ]]; then
 	. /etc/geeko/geeko.conf
 fi
@@ -20,6 +21,9 @@ root() {
 net() {
 	local fam r a dev rx tx crx ctx
 	root
+	if modprobe -q tcp_bbr3; then
+		echo bbr3 > /proc/sys/net/ipv4/tcp_congestion_control
+	fi
 	for fam in 4 6; do
 		while read -r r; do
 			[[ -n $r && $r != *nexthop* && $r != *" proto ra "* && $r != *expires* ]] || continue
@@ -43,6 +47,30 @@ net() {
 			ethtool -G "$dev" tx "$tx" 2> /dev/null || true
 		fi
 	done
+}
+
+kernel() {
+	local sb tag url rpm
+	root
+	[[ $(uname -m) == x86_64 ]] || die "the geeko kernel is x86_64 only"
+	sb=$(od -An -t u1 -j 4 -N 1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2> /dev/null || true)
+	(( ${sb:-0} != 1 )) || die "secure boot is on and the geeko kernel is not signed"
+	tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$KERNEL_REPO/releases/latest" || true)
+	tag=${tag##*/}
+	[[ $tag == kernel-* ]] || die "no kernel release on $KERNEL_REPO yet"
+	url=https://github.com/$KERNEL_REPO/releases/download/$tag
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+	curl -fsSL -o "$tmp/SHA256SUMS" "$url/SHA256SUMS"
+	rpm=$(awk '$2 ~ /^kernel-geeko-[0-9].*\.x86_64\.rpm$/ { print $2 }' "$tmp/SHA256SUMS")
+	[[ -n $rpm ]] || die "no kernel rpm in $tag"
+	if rpm -q --quiet "${rpm%.rpm}"; then
+		echo "${rpm%.x86_64.rpm} is already installed"
+		return
+	fi
+	curl -fSL --progress-bar -o "$tmp/$rpm" "$url/$rpm"
+	(cd "$tmp" && sha256sum --quiet -c --ignore-missing SHA256SUMS)
+	zypper -n in --allow-unsigned-rpm "$tmp/$rpm"
 }
 
 status() {
@@ -70,11 +98,12 @@ usage: geeko <command>
 
   status
   net
+  kernel
 EOF
 	exit 1
 }
 
 case ${1:-} in
-	status | net) "$1" ;;
+	status | net | kernel) "$1" ;;
 	*) usage ;;
 esac

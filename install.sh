@@ -89,8 +89,8 @@ base() {
 	put bin/geeko /usr/local/bin/geeko 755
 }
 
-kernel() {
-	msg kernel
+tune() {
+	msg tune
 	pkgs tuned irqbalance ethtool
 	put etc/sysctl.d/90-geeko.conf
 	put etc/modules-load.d/geeko.conf
@@ -141,6 +141,14 @@ net() {
 	systemctl restart geeko-net
 }
 
+kernel() {
+	msg kernel
+	/usr/local/bin/geeko kernel
+	if [[ $(uname -r) != *-geeko ]]; then
+		reboot=1
+	fi
+}
+
 (( EUID == 0 )) || die "run as root"
 
 reboot=
@@ -151,10 +159,10 @@ fi
 
 mods=("$@")
 if (( ${#mods[@]} == 0 )); then
-	mods=(kernel scx net)
+	mods=(tune scx net)
 fi
 for m in "${mods[@]}"; do
-	[[ $m =~ ^(kernel|scx|net)$ ]] || die "unknown module: $m"
+	[[ $m =~ ^(tune|scx|net|kernel)$ ]] || die "unknown module: $m"
 done
 
 base
