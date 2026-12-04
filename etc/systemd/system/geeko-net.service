@@ -1,0 +1,12 @@
+[Unit]
+Description=Route and NIC tweaks
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/geeko net
+
+[Install]
+WantedBy=multi-user.target

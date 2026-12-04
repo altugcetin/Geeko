@@ -7,6 +7,7 @@ data=/srv/minecraft
 
 JAVA=25
 HUGEPAGES=thp
+CWND=32
 if [[ -f $conf/geeko.conf ]]; then
 	. "$conf/geeko.conf"
 fi
@@ -207,6 +208,34 @@ pages() {
 	fi
 }
 
+net() {
+	local fam r a dev rx tx crx ctx
+	root
+	for fam in 4 6; do
+		while read -r r; do
+			[[ -n $r && $r != *nexthop* && $r != *" proto ra "* && $r != *expires* ]] || continue
+			r=$(sed -E 's/ (initcwnd|initrwnd|quickack) [0-9]+//g; s/ (linkdown|dead|offload|trap)( |$)/ /g' <<< "$r")
+			read -ra a <<< "$r"
+			ip -"$fam" route change "${a[@]}" initcwnd "$CWND" initrwnd "$CWND" quickack 1 || true
+		done < <(ip -"$fam" -o route show default 2> /dev/null)
+	done
+	command -v ethtool > /dev/null || return 0
+	for dev in /sys/class/net/*; do
+		[[ -e $dev/device ]] || continue
+		dev=${dev##*/}
+		read -r rx tx crx ctx < <(ethtool -g "$dev" 2> /dev/null | awk '
+			/^Pre-set/ { s = 1 } /^Current/ { s = 2 }
+			/^RX:/ { r[s] = $2 } /^TX:/ { t[s] = $2 }
+			END { print r[1] + 0, t[1] + 0, r[2] + 0, t[2] + 0 }')
+		if (( crx < rx )); then
+			ethtool -G "$dev" rx "$rx" 2> /dev/null || true
+		fi
+		if (( ctx < tx )); then
+			ethtool -G "$dev" tx "$tx" 2> /dev/null || true
+		fi
+	done
+}
+
 usage() {
 	cat >&2 << EOF
 usage: geeko <command>
@@ -216,12 +245,13 @@ usage: geeko <command>
   log <name>
   flags <name>
   pages
+  net
 EOF
 	exit 1
 }
 
 case ${1:-} in
-	new | cmd | log | flags | pages | run | halt)
+	new | cmd | log | flags | pages | net | run | halt)
 		c=$1
 		shift
 		"$c" "$@"

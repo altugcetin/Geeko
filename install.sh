@@ -210,6 +210,21 @@ db() {
 	systemctl restart redis@geeko
 }
 
+net() {
+	local p
+	msg network
+	put etc/systemd/system/geeko-net.service
+	systemctl daemon-reload
+	systemctl enable -q geeko-net
+	systemctl restart geeko-net
+	if systemctl -q is-active firewalld; then
+		for p in $PORTS; do
+			firewall-cmd -q --permanent --add-port="$p"
+		done
+		firewall-cmd -q --reload
+	fi
+}
+
 (( EUID == 0 )) || die "run as root"
 
 reboot=
@@ -220,10 +235,10 @@ fi
 
 mods=("$@")
 if (( ${#mods[@]} == 0 )); then
-	mods=(kernel scx java db)
+	mods=(kernel scx java db net)
 fi
 for m in "${mods[@]}"; do
-	[[ $m =~ ^(kernel|scx|java|db)$ ]] || die "unknown module: $m"
+	[[ $m =~ ^(kernel|scx|java|db|net)$ ]] || die "unknown module: $m"
 done
 
 base
