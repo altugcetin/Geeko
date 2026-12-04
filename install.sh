@@ -35,6 +35,15 @@ nocow() {
 	fi
 }
 
+mb() {
+	[[ ${1^^} =~ ^([0-9]+)([MG])$ ]] || die "bad size: $1"
+	if [[ ${BASH_REMATCH[2]} == G ]]; then
+		echo $(( 10#${BASH_REMATCH[1]} * 1024 ))
+	else
+		echo $(( 10#${BASH_REMATCH[1]} ))
+	fi
+}
+
 merge() {
 	local cur t w keep out=()
 	read -ra cur <<< "$1"
@@ -157,6 +166,50 @@ java() {
 	fi
 }
 
+db() {
+	local ram pool logsz bind="127.0.0.1 -::1"
+	msg "mariadb + redis"
+	pkgs mariadb mariadb-client redis
+
+	ram=$(awk '/^MemTotal/ { print int($2 / 1024) }' /proc/meminfo)
+	if [[ $DB_MEM == auto ]]; then
+		pool=$(( ram / 8 ))
+		pool=$(( pool < 256 ? 256 : pool > 8192 ? 8192 : pool ))
+	else
+		pool=$(mb "$DB_MEM")
+	fi
+	logsz=$(( pool / 4 ))
+	logsz=$(( logsz < 128 ? 128 : logsz > 2048 ? 2048 : logsz ))
+	if [[ ! -d /var/lib/mysql ]]; then
+		install -d -o mysql -g mysql -m 700 /var/lib/mysql
+	fi
+	nocow /var/lib/mysql
+	label /var/lib/mysql
+	sed -e "s/@BIND@/$DB_BIND/" -e "s/@POOL@/${pool}M/" -e "s/@LOG@/${logsz}M/" etc/my.cnf.d/geeko.cnf > /etc/my.cnf.d/geeko.cnf
+	label /etc/my.cnf.d/geeko.cnf
+	systemctl enable -q mariadb
+	systemctl restart mariadb
+
+	if [[ $DB_BIND != 127.0.0.1 ]]; then
+		bind=$DB_BIND
+		if [[ -z $REDIS_PASS ]]; then
+			echo "warning: redis is not on localhost and REDIS_PASS is empty" >&2
+		fi
+	fi
+	install -d -o redis -g redis -m 750 /var/lib/redis/geeko
+	nocow /var/lib/redis/geeko
+	label /var/lib/redis/geeko
+	sed -e "s/@BIND@/$bind/" -e "s/@MEM@/$REDIS_MEM/" etc/redis/geeko.conf > /etc/redis/geeko.conf
+	if [[ -n $REDIS_PASS ]]; then
+		echo "requirepass $REDIS_PASS" >> /etc/redis/geeko.conf
+	fi
+	chown root:redis /etc/redis/geeko.conf
+	chmod 640 /etc/redis/geeko.conf
+	label /etc/redis/geeko.conf
+	systemctl enable -q redis@geeko
+	systemctl restart redis@geeko
+}
+
 (( EUID == 0 )) || die "run as root"
 
 reboot=
@@ -167,10 +220,10 @@ fi
 
 mods=("$@")
 if (( ${#mods[@]} == 0 )); then
-	mods=(kernel scx java)
+	mods=(kernel scx java db)
 fi
 for m in "${mods[@]}"; do
-	[[ $m =~ ^(kernel|scx|java)$ ]] || die "unknown module: $m"
+	[[ $m =~ ^(kernel|scx|java|db)$ ]] || die "unknown module: $m"
 done
 
 base
