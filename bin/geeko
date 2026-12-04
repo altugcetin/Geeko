@@ -72,6 +72,7 @@ jvm() {
 	f=(-Xms"$HEAP" -Xmx"$HEAP" -XX:+AlwaysPreTouch -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem)
 	case $HUGEPAGES in
 		thp) f+=(-XX:+UseTransparentHugePages) ;;
+		static) f+=(-XX:+UseLargePages) ;;
 	esac
 	if (( JAVA >= 25 )); then
 		f+=(-XX:+UseCompactObjectHeaders)
@@ -182,7 +183,28 @@ new() {
 		install -d -o minecraft -g minecraft -m 750 "$dir"
 		nocow "$dir"
 	fi
+	if [[ $HUGEPAGES == static ]]; then
+		pages
+	fi
 	echo "put the jar at $dir/server.jar, then: systemctl enable --now minecraft@$name"
+}
+
+pages() {
+	local c h n=0 max got
+	root
+	for c in "$conf"/servers/*.conf; do
+		[[ -e $c ]] || continue
+		h=$(HEAP=4G; . "$c"; mb "$HEAP")
+		n=$(( n + h / 2 + h / 64 + 128 ))
+	done
+	max=$(awk '/^MemTotal/ { print int($2 / 2048) - 1024 }' /proc/meminfo)
+	(( n <= max )) || die "$n hugepages wont fit, lower the heaps"
+	echo "vm.nr_hugepages = $n" > /etc/sysctl.d/91-geeko-hugepages.conf
+	sysctl -q -w vm.nr_hugepages="$n"
+	got=$(< /proc/sys/vm/nr_hugepages)
+	if (( got < n )); then
+		echo "geeko: only got $got of $n hugepages, reboot to get the rest" >&2
+	fi
 }
 
 usage() {
@@ -193,12 +215,13 @@ usage: geeko <command>
   cmd <name> <command...>
   log <name>
   flags <name>
+  pages
 EOF
 	exit 1
 }
 
 case ${1:-} in
-	new | cmd | log | flags | run | halt)
+	new | cmd | log | flags | pages | run | halt)
 		c=$1
 		shift
 		"$c" "$@"

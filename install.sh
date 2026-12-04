@@ -152,6 +152,9 @@ java() {
 	put etc/systemd/system/minecraft@.service
 	put etc/systemd/system/minecraft@.socket
 	systemctl daemon-reload
+	if [[ $HUGEPAGES == static ]]; then
+		/usr/local/bin/geeko pages
+	fi
 }
 
 (( EUID == 0 )) || die "run as root"
