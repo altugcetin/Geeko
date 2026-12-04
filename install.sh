@@ -113,6 +113,25 @@ kernel() {
 	cmdline
 }
 
+scx() {
+	if [[ $SCHED == none ]]; then
+		systemctl disable -q --now scx 2> /dev/null || true
+		return
+	fi
+	msg "scx ($SCHED)"
+	[[ -e /sys/kernel/sched_ext/state ]] || die "this kernel has no sched_ext"
+	pkgs scx
+	[[ -x /usr/bin/$SCHED ]] || die "no such scheduler: $SCHED"
+	printf 'SCX_SCHEDULER=%s\nSCX_FLAGS="%s"\n' "$SCHED" "$SCHED_FLAGS" > /etc/default/scx
+	label /etc/default/scx
+	systemctl add-wants multi-user.target scx.service
+	systemctl restart scx
+	sleep 2
+	if [[ $(< /sys/kernel/sched_ext/state) != enabled ]]; then
+		echo "warning: $SCHED did not attach, check journalctl -u scx" >&2
+	fi
+}
+
 (( EUID == 0 )) || die "run as root"
 
 reboot=
@@ -123,10 +142,10 @@ fi
 
 mods=("$@")
 if (( ${#mods[@]} == 0 )); then
-	mods=(kernel)
+	mods=(kernel scx)
 fi
 for m in "${mods[@]}"; do
-	[[ $m =~ ^(kernel)$ ]] || die "unknown module: $m"
+	[[ $m =~ ^(kernel|scx)$ ]] || die "unknown module: $m"
 done
 
 base
