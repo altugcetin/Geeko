@@ -142,9 +142,11 @@ net() {
 }
 
 kernel() {
+	local last
 	msg kernel
 	/usr/local/bin/geeko kernel
-	if [[ $(uname -r) != *-geeko ]]; then
+	last=$(rpm -q --qf '%{VERSION}-%{RELEASE}-geeko\n' kernel-geeko | sort -V | tail -1)
+	if [[ $(uname -r) != "$last" ]]; then
 		reboot=1
 	fi
 }
