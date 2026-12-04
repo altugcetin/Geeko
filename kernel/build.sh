@@ -64,14 +64,22 @@ check() {
 	return "$bad"
 }
 
+objdir() {
+	find "$top/BUILD" -path '*/linux-obj/.config' -printf '%h\n' | head -1
+}
+
 prep() {
 	fetch
 	flavor
 	rpmbuild -bp "$spec"
-	check "$(find "$top/BUILD" -path '*/linux-obj/.config' | head -1)"
+	check "$(objdir)/.config"
 }
 
 build() {
+	local kver
+	kver=$(rpmspec -q --srpm --qf '%{VERSION}-%{RELEASE}-geeko' "$spec")
+	mkdir -p "/usr/lib/modules/$kver"
+	ln -sfn "$(objdir)" "/usr/lib/modules/$kver/build"
 	INSTALL_MOD_STRIP=1 rpmbuild -bb --define 'debug_package %{nil}' "$spec"
 	rm -rf "$out"
 	mkdir -p "$out"
