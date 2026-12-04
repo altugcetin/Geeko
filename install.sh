@@ -29,21 +29,6 @@ put() {
 	label "$dst"
 }
 
-nocow() {
-	if [[ $(stat -f -c %T "$1") == btrfs && -z $(ls -A "$1") ]]; then
-		chattr +C "$1" || true
-	fi
-}
-
-mb() {
-	[[ ${1^^} =~ ^([0-9]+)([MG])$ ]] || die "bad size: $1"
-	if [[ ${BASH_REMATCH[2]} == G ]]; then
-		echo $(( 10#${BASH_REMATCH[1]} * 1024 ))
-	else
-		echo $(( 10#${BASH_REMATCH[1]} ))
-	fi
-}
-
 merge() {
 	local cur t w keep out=()
 	read -ra cur <<< "$1"
@@ -97,7 +82,7 @@ cmdline() {
 
 base() {
 	msg base
-	install -d /etc/geeko/servers
+	install -d /etc/geeko
 	if [[ ! -f /etc/geeko/geeko.conf ]]; then
 		put geeko.conf /etc/geeko/geeko.conf
 	fi
@@ -106,12 +91,11 @@ base() {
 
 kernel() {
 	msg kernel
-	pkgs tuned irqbalance ethtool e2fsprogs
+	pkgs tuned irqbalance ethtool
 	put etc/sysctl.d/90-geeko.conf
 	put etc/modules-load.d/geeko.conf
 	put etc/tmpfiles.d/geeko.conf
 	put etc/udev/rules.d/61-geeko-io.rules
-	put etc/security/limits.d/90-geeko.conf
 	put etc/tuned/profiles/geeko/tuned.conf
 	modprobe -a tcp_bbr sch_fq
 	sysctl -q -p /etc/sysctl.d/90-geeko.conf
@@ -148,81 +132,12 @@ scx() {
 	fi
 }
 
-java() {
-	msg "java $JAVA"
-	pkgs "java-$JAVA-openjdk-headless"
-	put etc/sysusers.d/geeko.conf
-	systemd-sysusers /etc/sysusers.d/geeko.conf
-	if [[ ! -d /srv/minecraft ]]; then
-		install -d -o minecraft -g minecraft -m 750 /srv/minecraft
-		nocow /srv/minecraft
-		label /srv/minecraft
-	fi
-	put etc/systemd/system/minecraft@.service
-	put etc/systemd/system/minecraft@.socket
-	systemctl daemon-reload
-	if [[ $HUGEPAGES == static ]]; then
-		/usr/local/bin/geeko pages
-	fi
-}
-
-db() {
-	local ram pool logsz bind="127.0.0.1 -::1"
-	msg "mariadb + redis"
-	pkgs mariadb mariadb-client redis
-
-	ram=$(awk '/^MemTotal/ { print int($2 / 1024) }' /proc/meminfo)
-	if [[ $DB_MEM == auto ]]; then
-		pool=$(( ram / 8 ))
-		pool=$(( pool < 256 ? 256 : pool > 8192 ? 8192 : pool ))
-	else
-		pool=$(mb "$DB_MEM")
-	fi
-	logsz=$(( pool / 4 ))
-	logsz=$(( logsz < 128 ? 128 : logsz > 2048 ? 2048 : logsz ))
-	if [[ ! -d /var/lib/mysql ]]; then
-		install -d -o mysql -g mysql -m 700 /var/lib/mysql
-	fi
-	nocow /var/lib/mysql
-	label /var/lib/mysql
-	sed -e "s/@BIND@/$DB_BIND/" -e "s/@POOL@/${pool}M/" -e "s/@LOG@/${logsz}M/" etc/my.cnf.d/geeko.cnf > /etc/my.cnf.d/geeko.cnf
-	label /etc/my.cnf.d/geeko.cnf
-	systemctl enable -q mariadb
-	systemctl restart mariadb
-
-	if [[ $DB_BIND != 127.0.0.1 ]]; then
-		bind=$DB_BIND
-		if [[ -z $REDIS_PASS ]]; then
-			echo "warning: redis is not on localhost and REDIS_PASS is empty" >&2
-		fi
-	fi
-	install -d -o redis -g redis -m 750 /var/lib/redis/geeko
-	nocow /var/lib/redis/geeko
-	label /var/lib/redis/geeko
-	sed -e "s/@BIND@/$bind/" -e "s/@MEM@/$REDIS_MEM/" etc/redis/geeko.conf > /etc/redis/geeko.conf
-	if [[ -n $REDIS_PASS ]]; then
-		echo "requirepass $REDIS_PASS" >> /etc/redis/geeko.conf
-	fi
-	chown root:redis /etc/redis/geeko.conf
-	chmod 640 /etc/redis/geeko.conf
-	label /etc/redis/geeko.conf
-	systemctl enable -q redis@geeko
-	systemctl restart redis@geeko
-}
-
 net() {
-	local p
 	msg network
 	put etc/systemd/system/geeko-net.service
 	systemctl daemon-reload
 	systemctl enable -q geeko-net
 	systemctl restart geeko-net
-	if systemctl -q is-active firewalld; then
-		for p in $PORTS; do
-			firewall-cmd -q --permanent --add-port="$p"
-		done
-		firewall-cmd -q --reload
-	fi
 }
 
 (( EUID == 0 )) || die "run as root"
@@ -235,10 +150,10 @@ fi
 
 mods=("$@")
 if (( ${#mods[@]} == 0 )); then
-	mods=(kernel scx java db net)
+	mods=(kernel scx net)
 fi
 for m in "${mods[@]}"; do
-	[[ $m =~ ^(kernel|scx|java|db|net)$ ]] || die "unknown module: $m"
+	[[ $m =~ ^(kernel|scx|net)$ ]] || die "unknown module: $m"
 done
 
 base
@@ -247,5 +162,5 @@ for m in "${mods[@]}"; do
 done
 
 if [[ $reboot ]]; then
-	msg "kernel cmdline changed, reboot when you can"
+	msg "reboot when you can"
 fi

@@ -2,14 +2,10 @@
 set -euo pipefail
 
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-conf=/etc/geeko
-data=/srv/minecraft
 
-JAVA=25
-HUGEPAGES=thp
 CWND=32
-if [[ -f $conf/geeko.conf ]]; then
-	. "$conf/geeko.conf"
+if [[ -f /etc/geeko/geeko.conf ]]; then
+	. /etc/geeko/geeko.conf
 fi
 
 die() {
@@ -19,193 +15,6 @@ die() {
 
 root() {
 	(( EUID == 0 )) || die "needs root"
-}
-
-mb() {
-	[[ ${1^^} =~ ^([0-9]+)([MG])$ ]] || die "bad size: $1"
-	if [[ ${BASH_REMATCH[2]} == G ]]; then
-		echo $(( 10#${BASH_REMATCH[1]} * 1024 ))
-	else
-		echo $(( 10#${BASH_REMATCH[1]} ))
-	fi
-}
-
-nocow() {
-	if [[ $(stat -f -c %T "$1") == btrfs && -z $(ls -A "$1") ]]; then
-		chattr +C "$1" || true
-	fi
-}
-
-load() {
-	[[ ${1:-} =~ ^[a-z0-9_-]+$ ]] || die "bad name: ${1:-}"
-	[[ -f $conf/servers/$1.conf ]] || die "no server named $1"
-	HEAP=4G GC=g1 TYPE=server JAR=server.jar ARGS=--nogui OPTS=
-	. "$conf/servers/$1.conf"
-}
-
-javabin() {
-	local j
-	for j in "/usr/lib64/jvm/jre-$JAVA-openjdk/bin/java" /usr/lib64/jvm/java-"$JAVA"-openjdk*/bin/java; do
-		if [[ -x $j ]]; then
-			echo "$j"
-			return
-		fi
-	done
-	die "java $JAVA is not installed"
-}
-
-g1() {
-	f+=(-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions
-		-XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:G1MixedGCLiveThresholdPercent=90
-		-XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1)
-	if (( $1 >= 12288 )); then
-		f+=(-XX:G1NewSizePercent=40 -XX:G1MaxNewSizePercent=50 -XX:G1HeapRegionSize=16M
-			-XX:G1ReservePercent=15 -XX:InitiatingHeapOccupancyPercent=20)
-	else
-		f+=(-XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M
-			-XX:G1ReservePercent=20 -XX:InitiatingHeapOccupancyPercent=15)
-	fi
-}
-
-jvm() {
-	local m x
-	m=$(mb "$HEAP")
-	f=(-Xms"$HEAP" -Xmx"$HEAP" -XX:+AlwaysPreTouch -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem)
-	case $HUGEPAGES in
-		thp) f+=(-XX:+UseTransparentHugePages) ;;
-		static) f+=(-XX:+UseLargePages) ;;
-	esac
-	if (( JAVA >= 25 )); then
-		f+=(-XX:+UseCompactObjectHeaders)
-	fi
-	if [[ $TYPE == proxy ]]; then
-		f+=(-XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+ParallelRefProcEnabled)
-	else
-		case $GC in
-			g1) g1 "$m" ;;
-			zgc)
-				f+=(-XX:+UseZGC)
-				if (( JAVA < 23 )); then
-					f+=(-XX:+ZGenerational)
-				fi
-				;;
-			shenandoah)
-				f+=(-XX:+UseShenandoahGC)
-				if (( JAVA >= 25 )); then
-					f+=(-XX:ShenandoahGCMode=generational)
-				fi
-				;;
-			*) die "bad gc: $GC" ;;
-		esac
-		f+=(--add-modules=jdk.incubator.vector)
-	fi
-	if [[ -e /sys/devices/system/node/node1 && $GC != shenandoah ]]; then
-		f+=(-XX:+UseNUMA)
-	fi
-	f+=(-Dterminal.jline=false -Dterminal.ansi=false)
-	read -ra x <<< "$OPTS"
-	f+=("${x[@]}")
-}
-
-run() {
-	local j a
-	(( EUID != 0 )) || die "not running a server as root"
-	load "${1:-}"
-	jvm
-	j=$(javabin)
-	read -ra a <<< "$ARGS"
-	cd "$data/$1"
-	exec "$j" "${f[@]}" -jar "$JAR" "${a[@]}"
-}
-
-halt() {
-	local pid=${2:-} fifo=/run/minecraft/${1:-}.stdin
-	load "${1:-}"
-	if [[ -z $pid ]] || ! kill -0 "$pid" 2> /dev/null; then
-		return 0
-	fi
-	if [[ ! -p $fifo ]]; then
-		kill -TERM "$pid"
-	elif [[ $TYPE == proxy ]]; then
-		echo end > "$fifo"
-	else
-		echo stop > "$fifo"
-	fi
-	while kill -0 "$pid" 2> /dev/null; do
-		sleep 1
-	done
-}
-
-cmd() {
-	local name=${1:-}
-	(( $# > 1 )) || die "usage: geeko cmd <name> <command>"
-	shift
-	load "$name"
-	systemctl -q is-active "minecraft@$name" || die "$name is not running"
-	printf '%s\n' "$*" > "/run/minecraft/$name.stdin"
-}
-
-log() {
-	load "${1:-}"
-	exec journalctl -u "minecraft@$1" -f -n 200 -o cat
-}
-
-flags() {
-	local j
-	load "${1:-}"
-	jvm
-	j=$(javabin)
-	echo "$j ${f[*]} -jar $JAR $ARGS"
-}
-
-new() {
-	local name=${1:-} heap=${2:-4G} type=${3:-server} gc=${4:-g1} dir
-	root
-	[[ $name =~ ^[a-z0-9_-]+$ ]] || die "usage: geeko new <name> [heap] [server|proxy] [g1|zgc|shenandoah]"
-	[[ ! -e $conf/servers/$name.conf ]] || die "$name already exists"
-	mb "$heap" > /dev/null
-	[[ $type =~ ^(server|proxy)$ ]] || die "bad type: $type"
-	[[ $gc =~ ^(g1|zgc|shenandoah)$ ]] || die "bad gc: $gc"
-	install -d "$conf/servers"
-	{
-		echo "HEAP=$heap"
-		echo "TYPE=$type"
-		echo "GC=$gc"
-		echo "JAR=server.jar"
-		if [[ $type == proxy ]]; then
-			echo "ARGS="
-		else
-			echo "ARGS=--nogui"
-		fi
-		echo "OPTS="
-	} > "$conf/servers/$name.conf"
-	dir=$data/$name
-	if [[ ! -d $dir ]]; then
-		install -d -o minecraft -g minecraft -m 750 "$dir"
-		nocow "$dir"
-	fi
-	if [[ $HUGEPAGES == static ]]; then
-		pages
-	fi
-	echo "put the jar at $dir/server.jar, then: systemctl enable --now minecraft@$name"
-}
-
-pages() {
-	local c h n=0 max got
-	root
-	for c in "$conf"/servers/*.conf; do
-		[[ -e $c ]] || continue
-		h=$(HEAP=4G; . "$c"; mb "$HEAP")
-		n=$(( n + h / 2 + h / 64 + 128 ))
-	done
-	max=$(awk '/^MemTotal/ { print int($2 / 2048) - 1024 }' /proc/meminfo)
-	(( n <= max )) || die "$n hugepages wont fit, lower the heaps"
-	echo "vm.nr_hugepages = $n" > /etc/sysctl.d/91-geeko-hugepages.conf
-	sysctl -q -w vm.nr_hugepages="$n"
-	got=$(< /proc/sys/vm/nr_hugepages)
-	if (( got < n )); then
-		echo "geeko: only got $got of $n hugepages, reboot to get the rest" >&2
-	fi
 }
 
 net() {
@@ -248,33 +57,23 @@ status() {
 		thp "$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled)" \
 		governor "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2> /dev/null || echo n/a)" \
 		tcp "$(< /proc/sys/net/ipv4/tcp_congestion_control) $(< /proc/sys/net/core/default_qdisc)" \
-		hugepages "$(awk '/^HugePages_Total/ { t = $2 } /^HugePages_Free/ { f = $2 } END { print t " total, " f " free" }' /proc/meminfo)" \
 		tuned "$(tuned-adm active 2> /dev/null | sed -n 's/^Current active profile: //p')" \
 		cmdline "$(grep -oE '(transparent_hugepage|mitigations|iommu|skew_tick)=[^ ]+' /proc/cmdline | xargs)"
 	echo
-	systemctl list-units --all --no-pager --no-legend 'minecraft@*' 'redis@*' scx.service tuned.service mariadb.service geeko-net.service
+	systemctl list-units --all --no-pager --no-legend scx.service tuned.service irqbalance.service geeko-net.service
 }
 
 usage() {
 	cat >&2 << EOF
 usage: geeko <command>
 
-  new <name> [heap] [server|proxy] [g1|zgc|shenandoah]
-  cmd <name> <command...>
-  log <name>
-  flags <name>
   status
-  pages
   net
 EOF
 	exit 1
 }
 
 case ${1:-} in
-	new | cmd | log | flags | status | pages | net | run | halt)
-		c=$1
-		shift
-		"$c" "$@"
-		;;
+	status | net) "$1" ;;
 	*) usage ;;
 esac
