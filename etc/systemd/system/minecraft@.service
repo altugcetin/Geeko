@@ -1,0 +1,36 @@
+[Unit]
+Description=Minecraft %i
+Requires=minecraft@%i.socket
+After=minecraft@%i.socket network-online.target mariadb.service redis@geeko.service
+Wants=network-online.target
+
+[Service]
+User=minecraft
+Group=minecraft
+WorkingDirectory=/srv/minecraft/%i
+ExecStart=/usr/local/bin/geeko run %i
+ExecStop=/usr/local/bin/geeko halt %i ${MAINPID}
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mc-%i
+Environment=MALLOC_ARENA_MAX=4
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=180
+SuccessExitStatus=143
+Nice=-5
+LimitNOFILE=1048576
+LimitMEMLOCK=infinity
+OOMScoreAdjust=-500
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

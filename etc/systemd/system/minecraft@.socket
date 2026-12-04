@@ -1,0 +1,10 @@
+[Unit]
+Description=Minecraft %i console
+PartOf=minecraft@%i.service
+
+[Socket]
+ListenFIFO=/run/minecraft/%i.stdin
+SocketUser=minecraft
+SocketGroup=minecraft
+SocketMode=0660
+RemoveOnStop=yes

@@ -29,6 +29,12 @@ put() {
 	label "$dst"
 }
 
+nocow() {
+	if [[ $(stat -f -c %T "$1") == btrfs && -z $(ls -A "$1") ]]; then
+		chattr +C "$1" || true
+	fi
+}
+
 merge() {
 	local cur t w keep out=()
 	read -ra cur <<< "$1"
@@ -86,6 +92,7 @@ base() {
 	if [[ ! -f /etc/geeko/geeko.conf ]]; then
 		put geeko.conf /etc/geeko/geeko.conf
 	fi
+	put bin/geeko /usr/local/bin/geeko 755
 }
 
 kernel() {
@@ -132,6 +139,21 @@ scx() {
 	fi
 }
 
+java() {
+	msg "java $JAVA"
+	pkgs "java-$JAVA-openjdk-headless"
+	put etc/sysusers.d/geeko.conf
+	systemd-sysusers /etc/sysusers.d/geeko.conf
+	if [[ ! -d /srv/minecraft ]]; then
+		install -d -o minecraft -g minecraft -m 750 /srv/minecraft
+		nocow /srv/minecraft
+		label /srv/minecraft
+	fi
+	put etc/systemd/system/minecraft@.service
+	put etc/systemd/system/minecraft@.socket
+	systemctl daemon-reload
+}
+
 (( EUID == 0 )) || die "run as root"
 
 reboot=
@@ -142,10 +164,10 @@ fi
 
 mods=("$@")
 if (( ${#mods[@]} == 0 )); then
-	mods=(kernel scx)
+	mods=(kernel scx java)
 fi
 for m in "${mods[@]}"; do
-	[[ $m =~ ^(kernel|scx)$ ]] || die "unknown module: $m"
+	[[ $m =~ ^(kernel|scx|java)$ ]] || die "unknown module: $m"
 done
 
 base

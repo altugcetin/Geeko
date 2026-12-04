@@ -1,0 +1,194 @@
+#!/bin/bash
+set -euo pipefail
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+conf=/etc/geeko
+data=/srv/minecraft
+
+JAVA=25
+HUGEPAGES=thp
+if [[ -f $conf/geeko.conf ]]; then
+	. "$conf/geeko.conf"
+fi
+
+die() {
+	echo "geeko: $*" >&2
+	exit 1
+}
+
+root() {
+	(( EUID == 0 )) || die "needs root"
+}
+
+mb() {
+	[[ ${1^^} =~ ^([0-9]+)([MG])$ ]] || die "bad size: $1"
+	if [[ ${BASH_REMATCH[2]} == G ]]; then
+		echo $(( 10#${BASH_REMATCH[1]} * 1024 ))
+	else
+		echo $(( 10#${BASH_REMATCH[1]} ))
+	fi
+}
+
+nocow() {
+	if [[ $(stat -f -c %T "$1") == btrfs && -z $(ls -A "$1") ]]; then
+		chattr +C "$1" || true
+	fi
+}
+
+load() {
+	[[ ${1:-} =~ ^[a-z0-9_-]+$ ]] || die "bad name: ${1:-}"
+	[[ -f $conf/servers/$1.conf ]] || die "no server named $1"
+	HEAP=4G GC=g1 TYPE=server JAR=server.jar ARGS=--nogui OPTS=
+	. "$conf/servers/$1.conf"
+}
+
+javabin() {
+	local j
+	for j in "/usr/lib64/jvm/jre-$JAVA-openjdk/bin/java" /usr/lib64/jvm/java-"$JAVA"-openjdk*/bin/java; do
+		if [[ -x $j ]]; then
+			echo "$j"
+			return
+		fi
+	done
+	die "java $JAVA is not installed"
+}
+
+g1() {
+	f+=(-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions
+		-XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:G1MixedGCLiveThresholdPercent=90
+		-XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1)
+	if (( $1 >= 12288 )); then
+		f+=(-XX:G1NewSizePercent=40 -XX:G1MaxNewSizePercent=50 -XX:G1HeapRegionSize=16M
+			-XX:G1ReservePercent=15 -XX:InitiatingHeapOccupancyPercent=20)
+	else
+		f+=(-XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M
+			-XX:G1ReservePercent=20 -XX:InitiatingHeapOccupancyPercent=15)
+	fi
+}
+
+jvm() {
+	local m x
+	m=$(mb "$HEAP")
+	f=(-Xms"$HEAP" -Xmx"$HEAP" -XX:+AlwaysPreTouch -XX:+DisableExplicitGC -XX:+PerfDisableSharedMem)
+	case $HUGEPAGES in
+		thp) f+=(-XX:+UseTransparentHugePages) ;;
+	esac
+	if (( JAVA >= 25 )); then
+		f+=(-XX:+UseCompactObjectHeaders)
+	fi
+	if [[ $TYPE == proxy ]]; then
+		f+=(-XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+ParallelRefProcEnabled)
+	else
+		case $GC in
+			g1) g1 "$m" ;;
+			*) die "bad gc: $GC" ;;
+		esac
+		f+=(--add-modules=jdk.incubator.vector)
+	fi
+	if [[ -e /sys/devices/system/node/node1 ]]; then
+		f+=(-XX:+UseNUMA)
+	fi
+	f+=(-Dterminal.jline=false -Dterminal.ansi=false)
+	read -ra x <<< "$OPTS"
+	f+=("${x[@]}")
+}
+
+run() {
+	local j a
+	(( EUID != 0 )) || die "not running a server as root"
+	load "${1:-}"
+	jvm
+	j=$(javabin)
+	read -ra a <<< "$ARGS"
+	cd "$data/$1"
+	exec "$j" "${f[@]}" -jar "$JAR" "${a[@]}"
+}
+
+halt() {
+	local pid=${2:-} fifo=/run/minecraft/${1:-}.stdin
+	load "${1:-}"
+	if [[ -z $pid ]] || ! kill -0 "$pid" 2> /dev/null; then
+		return 0
+	fi
+	if [[ ! -p $fifo ]]; then
+		kill -TERM "$pid"
+	elif [[ $TYPE == proxy ]]; then
+		echo end > "$fifo"
+	else
+		echo stop > "$fifo"
+	fi
+	while kill -0 "$pid" 2> /dev/null; do
+		sleep 1
+	done
+}
+
+cmd() {
+	local name=${1:-}
+	(( $# > 1 )) || die "usage: geeko cmd <name> <command>"
+	shift
+	load "$name"
+	systemctl -q is-active "minecraft@$name" || die "$name is not running"
+	printf '%s\n' "$*" > "/run/minecraft/$name.stdin"
+}
+
+log() {
+	load "${1:-}"
+	exec journalctl -u "minecraft@$1" -f -n 200 -o cat
+}
+
+flags() {
+	local j
+	load "${1:-}"
+	jvm
+	j=$(javabin)
+	echo "$j ${f[*]} -jar $JAR $ARGS"
+}
+
+new() {
+	local name=${1:-} heap=${2:-4G} type=${3:-server} dir
+	root
+	[[ $name =~ ^[a-z0-9_-]+$ ]] || die "usage: geeko new <name> [heap] [server|proxy]"
+	[[ ! -e $conf/servers/$name.conf ]] || die "$name already exists"
+	mb "$heap" > /dev/null
+	[[ $type =~ ^(server|proxy)$ ]] || die "bad type: $type"
+	install -d "$conf/servers"
+	{
+		echo "HEAP=$heap"
+		echo "TYPE=$type"
+		echo "GC=g1"
+		echo "JAR=server.jar"
+		if [[ $type == proxy ]]; then
+			echo "ARGS="
+		else
+			echo "ARGS=--nogui"
+		fi
+		echo "OPTS="
+	} > "$conf/servers/$name.conf"
+	dir=$data/$name
+	if [[ ! -d $dir ]]; then
+		install -d -o minecraft -g minecraft -m 750 "$dir"
+		nocow "$dir"
+	fi
+	echo "put the jar at $dir/server.jar, then: systemctl enable --now minecraft@$name"
+}
+
+usage() {
+	cat >&2 << EOF
+usage: geeko <command>
+
+  new <name> [heap] [server|proxy]
+  cmd <name> <command...>
+  log <name>
+  flags <name>
+EOF
+	exit 1
+}
+
+case ${1:-} in
+	new | cmd | log | flags | run | halt)
+		c=$1
+		shift
+		"$c" "$@"
+		;;
+	*) usage ;;
+esac
