@@ -236,6 +236,25 @@ net() {
 	done
 }
 
+status() {
+	local s
+	s=$(cat /sys/kernel/sched_ext/state 2> /dev/null || echo n/a)
+	if [[ $s == enabled ]]; then
+		s+=" ($(cat /sys/kernel/sched_ext/root/ops 2> /dev/null || echo ?))"
+	fi
+	printf '%-10s %s\n' \
+		kernel "$(uname -r)" \
+		sched_ext "$s" \
+		thp "$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled)" \
+		governor "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2> /dev/null || echo n/a)" \
+		tcp "$(< /proc/sys/net/ipv4/tcp_congestion_control) $(< /proc/sys/net/core/default_qdisc)" \
+		hugepages "$(awk '/^HugePages_Total/ { t = $2 } /^HugePages_Free/ { f = $2 } END { print t " total, " f " free" }' /proc/meminfo)" \
+		tuned "$(tuned-adm active 2> /dev/null | sed -n 's/^Current active profile: //p')" \
+		cmdline "$(grep -oE '(transparent_hugepage|mitigations|iommu|skew_tick)=[^ ]+' /proc/cmdline | xargs)"
+	echo
+	systemctl list-units --all --no-pager --no-legend 'minecraft@*' 'redis@*' scx.service tuned.service mariadb.service geeko-net.service
+}
+
 usage() {
 	cat >&2 << EOF
 usage: geeko <command>
@@ -244,6 +263,7 @@ usage: geeko <command>
   cmd <name> <command...>
   log <name>
   flags <name>
+  status
   pages
   net
 EOF
@@ -251,7 +271,7 @@ EOF
 }
 
 case ${1:-} in
-	new | cmd | log | flags | pages | net | run | halt)
+	new | cmd | log | flags | status | pages | net | run | halt)
 		c=$1
 		shift
 		"$c" "$@"
