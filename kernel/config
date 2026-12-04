@@ -1,0 +1,32 @@
+CONFIG_TCP_CONG_BBR3=m
+CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y
+# CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS is not set
+CONFIG_LRU_GEN_ENABLED=y
+# CONFIG_SOUND is not set
+# CONFIG_MEDIA_SUPPORT is not set
+# CONFIG_WLAN is not set
+# CONFIG_WIRELESS is not set
+# CONFIG_CFG80211 is not set
+# CONFIG_MAC80211 is not set
+# CONFIG_BT is not set
+# CONFIG_NFC is not set
+# CONFIG_CAN is not set
+# CONFIG_WWAN is not set
+# CONFIG_FIREWIRE is not set
+# CONFIG_PCCARD is not set
+# CONFIG_INFINIBAND is not set
+# CONFIG_STAGING is not set
+# CONFIG_IIO is not set
+# CONFIG_GNSS is not set
+# CONFIG_INPUT_JOYSTICK is not set
+# CONFIG_INPUT_TABLET is not set
+# CONFIG_INPUT_TOUCHSCREEN is not set
+# CONFIG_CHROME_PLATFORMS is not set
+# CONFIG_SURFACE_PLATFORMS is not set
+# CONFIG_X86_ANDROID_TABLETS is not set
+# CONFIG_DRM_AMDGPU is not set
+# CONFIG_DRM_RADEON is not set
+# CONFIG_DRM_NOUVEAU is not set
+# CONFIG_DRM_I915 is not set
+# CONFIG_DRM_XE is not set
+# CONFIG_DRM_GMA500 is not set
