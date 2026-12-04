@@ -35,6 +35,7 @@ flavor() {
 	sed -e 's/^Name:\([[:space:]]*\)kernel-default$/Name:\1kernel-geeko/' \
 		-e 's/^%define build_flavor default$/%define build_flavor geeko/' \
 		-e "s/^Release:\([[:space:]]*\)\(.*\)$/Release:\1\2.${BUILD:-1}/" \
+		-e "s/-name '\*\.ko' -prune/-name '*.ko*' -prune/" \
 		"$top/SPECS/kernel-default.spec" > "$spec"
 	grep -q '^Name:[[:space:]]*kernel-geeko$' "$spec"
 	grep -q '^%define build_flavor geeko$' "$spec"
