@@ -81,11 +81,23 @@ jvm() {
 	else
 		case $GC in
 			g1) g1 "$m" ;;
+			zgc)
+				f+=(-XX:+UseZGC)
+				if (( JAVA < 23 )); then
+					f+=(-XX:+ZGenerational)
+				fi
+				;;
+			shenandoah)
+				f+=(-XX:+UseShenandoahGC)
+				if (( JAVA >= 25 )); then
+					f+=(-XX:ShenandoahGCMode=generational)
+				fi
+				;;
 			*) die "bad gc: $GC" ;;
 		esac
 		f+=(--add-modules=jdk.incubator.vector)
 	fi
-	if [[ -e /sys/devices/system/node/node1 ]]; then
+	if [[ -e /sys/devices/system/node/node1 && $GC != shenandoah ]]; then
 		f+=(-XX:+UseNUMA)
 	fi
 	f+=(-Dterminal.jline=false -Dterminal.ansi=false)
@@ -145,17 +157,18 @@ flags() {
 }
 
 new() {
-	local name=${1:-} heap=${2:-4G} type=${3:-server} dir
+	local name=${1:-} heap=${2:-4G} type=${3:-server} gc=${4:-g1} dir
 	root
-	[[ $name =~ ^[a-z0-9_-]+$ ]] || die "usage: geeko new <name> [heap] [server|proxy]"
+	[[ $name =~ ^[a-z0-9_-]+$ ]] || die "usage: geeko new <name> [heap] [server|proxy] [g1|zgc|shenandoah]"
 	[[ ! -e $conf/servers/$name.conf ]] || die "$name already exists"
 	mb "$heap" > /dev/null
 	[[ $type =~ ^(server|proxy)$ ]] || die "bad type: $type"
+	[[ $gc =~ ^(g1|zgc|shenandoah)$ ]] || die "bad gc: $gc"
 	install -d "$conf/servers"
 	{
 		echo "HEAP=$heap"
 		echo "TYPE=$type"
-		echo "GC=g1"
+		echo "GC=$gc"
 		echo "JAR=server.jar"
 		if [[ $type == proxy ]]; then
 			echo "ARGS="
@@ -176,7 +189,7 @@ usage() {
 	cat >&2 << EOF
 usage: geeko <command>
 
-  new <name> [heap] [server|proxy]
+  new <name> [heap] [server|proxy] [g1|zgc|shenandoah]
   cmd <name> <command...>
   log <name>
   flags <name>
